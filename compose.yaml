@@ -1,0 +1,31 @@
+name: mx-tracker
+services:
+  tracker:
+    image: mx-tracker:cpu
+    build:
+      context: .
+    # The SSH forwards live on the host; keep the same loopback URLs as native mode.
+    network_mode: host
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      MX_INTEGRATION_TOKEN: ${MX_INTEGRATION_TOKEN:-}
+    volumes:
+      - ./data:/app/data
+      - type: bind
+        source: ${TRACKER_CONFIG:-./configs/tracker.yaml}
+        target: /app/configs/tracker.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os, urllib.request; r = urllib.request.Request('http://127.0.0.1:8081/integration/v1/health', headers={'Authorization': 'Bearer ' + os.environ['MX_INTEGRATION_TOKEN']}); urllib.request.urlopen(r, timeout=5).close()"
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 3

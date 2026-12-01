@@ -1,0 +1,9 @@
+services:
+  tracker:
+    image: mx-tracker:cuda
+    build:
+      args:
+        TORCH_INDEX_URL: https://download.pytorch.org/whl/cu128
+    gpus: all
+    environment:
+      TRACKER_REQUIRE_CUDA: "1"

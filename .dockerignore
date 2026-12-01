@@ -1,0 +1,11 @@
+**
+!Dockerfile
+!requirements.txt
+!mx_tracker/
+!mx_tracker/**
+!configs/
+!configs/default.yaml
+!configs/tracker.yaml
+!deploy/
+!deploy/tracker-entrypoint.sh
+**/__pycache__/

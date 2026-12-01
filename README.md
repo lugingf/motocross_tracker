@@ -971,3 +971,110 @@ SQLite before they are sent, and acknowledged by sequence number. Laps are calcu
 `mx_tracker/laps.py`, the same code that `recount` uses. Network streams are read with PyAV and
 stamped from the media's own clock (`stream.ingest: pyav`); a reconnect starts a new segment and is
 reported as a gap. See lap_vision's `deploy/mediamtx/README.md` for the deployment.
+
+### Запуск tracker напрямую и в Docker
+
+Оба варианта используют `configs/tracker.yaml`: API интеграции на `127.0.0.1:8081`,
+RTSP через туннель на `127.0.0.1:18554`, отправка результатов в `https://lapvision.org/api`.
+Старый `make serve CONFIG=...` остаётся обычным HTTP-сервисом; команды ниже включают интеграцию.
+
+Перед запуском скачай веса (`make get-models`, нужен GitHub CLI) и задай токен в текущем shell.
+При Docker-запуске Python на хосте для скачивания весов можно заменить системным:
+`make get-models PYTHON=python3`. Модели из `models.lock` проверяются командой `make verify-models`.
+
+```bash
+export MX_INTEGRATION_TOKEN='<тот же video_import.tracker_token, что на проде>'
+
+# Напрямую: существующий myenv; auto выбирает CUDA, MPS или CPU.
+make tracker
+# Другое окружение / свой конфиг:
+make tracker PYTHON=/path/to/venv/bin/python TRACKER_CONFIG=configs/local.yaml
+
+# Docker: Python и зависимости устанавливаются только в образ.
+make tracker-docker
+make tracker-docker-logs
+make tracker-docker-down
+```
+
+Docker стартует в фоне с `restart: unless-stopped`. Повторный `make tracker-docker`
+пересобирает образ и пересоздаёт контейнер, в том числе при смене токена.
+`data/` примонтирована с хоста: модели, SQLite и результаты сохраняются после удаления контейнера.
+Токен передаётся из окружения, в образ не попадает. CPU-образ поддерживает Linux amd64/arm64;
+на Mac внутри Docker используется CPU, Apple MPS доступна при прямом запуске.
+
+Для собственного конфига скопируй `configs/tracker.yaml` в `configs/local.yaml` и передай
+`TRACKER_CONFIG=configs/local.yaml` любой команде запуска. В нём можно дополнить параметры
+моделей/детекции из `configs/default.yaml`. Пути к данным должны быть относительными `data/...`,
+чтобы работать и на хосте, и в контейнере. `integration.state_dir` разрешается относительно
+папки конфига: для файлов в `configs/` оставь `../data/integration`. Для стандартного Compose healthcheck сохрани
+`integration.host: 127.0.0.1` и `integration.port: 8081`.
+
+### SSH-туннель с машины, на которой работает tracker
+
+Туннель нужен и для прямого запуска, и для Docker. Запуск в фоне и остановка:
+
+```bash
+make tun-up
+make tun-down
+
+# Можно использовать SSH alias, другой SSH-порт и ключ:
+make tun-up TUN_HOST=my-prod TUN_SSH_PORT=2222 TUN_KEY="$HOME/.ssh/tracker"
+```
+
+`TUN_HOST` по умолчанию — `ubuntu@95.179.154.60`; можно указать другой `user@host`
+или alias из `~/.ssh/config`. `TUN_GATEWAY` по умолчанию — `172.17.0.1`.
+SSH может запросить пароль/подтверждение
+ключа хоста перед уходом в фон. Повторный `tun-up` сохраняет уже запущенный туннель;
+для смены параметров сначала выполни `tun-down`. `tun-down` не требует `TUN_HOST`.
+Управление идёт через отдельный SSH control socket `/tmp/mx-tracker-<uid>.sock`;
+для нескольких туннелей задай каждому свой `TUN_SOCKET` и передавай его также при остановке.
+При потере соединения SSH завершится после keepalive-проверок; автоматического перезапуска нет,
+для восстановления повтори `tun-up`.
+
+Порты можно переопределить: `TUN_REMOTE_PORT=18080`, `TUN_TRACKER_PORT=8081`,
+`TUN_RTSP_PORT=18554`, `TUN_MEDIA_PORT=8554`. При изменении портов согласуй конфиги tracker/backend.
+
+`TUN_GATEWAY` — адрес `host.docker.internal`, как его видит backend-контейнер на VPS
+(обычно `172.17.0.1`). На VPS нужны `GatewayPorts clientspecified`, разрешение remote forwarding
+для SSH-ключа и доступ backend-контейнера к этому адресу. `video_import.tracker_url` на проде
+должен указывать на `http://host.docker.internal:18080`, а `media_read_url` —
+`rtsp://127.0.0.1:18554`. MediaMTX публикует RTSP на VPS `127.0.0.1:8554`.
+Backend отправляет команды tracker через `-R`; tracker читает поток через `-L` и возвращает
+результаты через публичный HTTPS API.
+
+Compose использует `network_mode: host`, поэтому loopback-адреса туннеля совпадают с прямым запуском.
+На Linux дополнительная настройка сети не нужна. На Mac требуется Docker Desktop 4.34+
+с включённым **Settings → Resources → Network → Enable host networking**:
+[документация Docker](https://docs.docker.com/engine/network/drivers/host/).
+Для альтернативных Docker runtime нужна поддержка доступа к loopback хоста через host networking;
+если её нет, используй прямой запуск или Docker Desktop с этой настройкой.
+
+Проверка API (с тем же токеном):
+
+```bash
+curl --fail -H "Authorization: Bearer $MX_INTEGRATION_TOKEN" \
+  http://127.0.0.1:8081/integration/v1/health
+```
+
+### Сервер с NVIDIA GPU
+
+На Linux-сервере нужны NVIDIA GPU, совместимый с CUDA 12.8 драйвер и
+[NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
+После установки Toolkit настрой Docker runtime и перезапусти Docker согласно этой инструкции.
+Нужен Docker Compose 2.30+ (`gpus: all`).
+
+```bash
+export MX_INTEGRATION_TOKEN='<тот же токен с прода>'
+make tracker-docker-gpu
+make tracker-docker-logs
+```
+
+Этот вариант собирает отдельный CUDA-образ (PyTorch 2.8.0 / torchvision 0.23.0, CUDA 12.8)
+и передаёт контейнеру NVIDIA GPU. При старте проверяются доступность CUDA и операция на GPU;
+если проверка не проходит, сервис не запускается. В стандартном конфиге `runtime.device: auto`
+выбирает `cuda:0`; в собственном конфиге оставь `auto` или укажи `cuda:0`.
+Это ускоряет вычисления моделей; аппаратное декодирование видео здесь отдельно не настраивается.
+SSH-туннель в этом случае запускается с GPU-сервера, а не с ноута.
+
+Остановка, логи и данные общие с CPU-вариантом. Для переключения достаточно запустить
+`make tracker-docker` или `make tracker-docker-gpu`: один сервис заменяет другой.

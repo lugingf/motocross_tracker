@@ -29,7 +29,7 @@ GPU_COMPOSE = $(COMPOSE) -f compose.yaml -f compose.gpu.yaml
 export TRACKER_CONFIG
 SSH ?= ssh
 # SSH destination: user@host or an alias from ~/.ssh/config.
-TUN_HOST ?= ubuntu@95.179.154.60
+TUN_HOST ?=
 TUN_GATEWAY ?= 172.17.0.1
 TUN_REMOTE_PORT ?= 18080
 TUN_TRACKER_PORT ?= 8081

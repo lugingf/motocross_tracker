@@ -62,6 +62,28 @@ make get-models        # веса из GitHub Release по models.lock (нуже
 
 `./myenv/bin/python -m mx_tracker <команда> --help` — все опции; `make help` — короткие цели Makefile.
 
+## Запуск для lap_vision
+
+Tracker работает на своей машине, бэкенд lap_vision достаёт до него через SSH-туннель.
+
+Один раз:
+
+1. На сервере: `GatewayPorts clientspecified` в sshd и доступ backend-контейнера к порту `18080` на адресе `host.docker.internal` (обычно `172.17.0.1`).
+2. Конфиг бэкенда, `video_import`: `tracker_url: http://host.docker.internal:18080`, `tracker_token`, `media_read_url: rtsp://127.0.0.1:18554`.
+3. `make get-models`.
+
+Каждый раз:
+
+```bash
+export MX_INTEGRATION_TOKEN='<video_import.tracker_token бэкенда>'
+make tun-up TUN_HOST=user@host
+make tracker               # или make tracker-docker
+# ... гонка ...
+make tun-down
+```
+
+Подробности — [HTTP-сервис и lap_vision](docs/lap-vision.md).
+
 ## Требования к видео
 
 - минимум 1920×1080 и 30 fps, лучше 2560×1440+ и 50–60 fps;
